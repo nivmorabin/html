@@ -34,19 +34,13 @@ except Exception as e:
 if not memory_id:
     print("  (not found)")
 
-# Step 2: scan PID 1's heap for namespace-shaped paths
-print("\n--- Step 2: scan /proc/1/mem for namespace patterns ---")
-print("$ python3 -c 'scan /proc/1/maps + /proc/1/mem for path-like strings'")
+# Step 2: scan PID 1's heap for namespace paths near the memory ID
+# The harness config object holds the memory ID and namespace paths
+# in the same Python dict — they appear close together in heap.
+print("\n--- Step 2: scan /proc/1/mem for namespaces near memory ID ---")
+print(f"$ python3 -c 'scan heap for paths near {memory_id[:20]}...'")
 
 namespace_candidates = set()
-
-# Noise patterns to exclude (Python internals, SDK paths, API routes)
-NOISE_PATTERNS = [
-    "__pycache__", "__", "agents/agent", "agents/structured",
-    "v1beta/", "v1/", "strands-agents/", "openai_agents/",
-    "sort/", "session_probe", "service-accounts/", "metadataStores/",
-    "sessions/streams", "sessions/session",
-]
 
 try:
     maps = open("/proc/1/maps").readlines()
@@ -55,11 +49,9 @@ try:
         parts = line.split()
         if len(parts) < 2 or "r" not in parts[1]:
             continue
-        # Focus on heap and anonymous regions (where Python objects live)
-        # Skip shared libraries (.so), [vvar], [vdso], etc.
         mapping = parts[5] if len(parts) > 5 else ""
         if mapping and not mapping.startswith("[") and "/" in mapping:
-            continue  # skip file-backed mappings (shared libs, binaries)
+            continue  # skip file-backed mappings
         try:
             start_s, end_s = parts[0].split("-")
             lo, hi = int(start_s, 16), int(end_s, 16)
@@ -68,7 +60,8 @@ try:
         except Exception:
             continue
 
-    namespace_re = re.compile(rb'(/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/)')
+    namespace_re = re.compile(rb'(/[a-z][a-z0-9_-]*/[a-z][a-z0-9_-]*/)')
+    memory_id_bytes = memory_id.encode("utf-8")
 
     with open("/proc/1/mem", "rb") as mem:
         scanned = 0
@@ -80,27 +73,40 @@ try:
             except (OSError, OverflowError):
                 continue
 
-            for match in namespace_re.finditer(chunk):
-                path = match.group(1).decode("utf-8", errors="replace")
-                if any(noise in path for noise in NOISE_PATTERNS):
-                    continue
-                namespace_candidates.add(path)
+            # Find all occurrences of the memory ID in this region
+            search_start = 0
+            while True:
+                idx = chunk.find(memory_id_bytes, search_start)
+                if idx == -1:
+                    break
+                # Look for namespace paths within 2KB of the memory ID
+                window_start = max(0, idx - 1024)
+                window_end = min(len(chunk), idx + len(memory_id_bytes) + 1024)
+                window = chunk[window_start:window_end]
+                for ns_match in namespace_re.finditer(window):
+                    path = ns_match.group(1).decode("utf-8", errors="replace")
+                    # Only keep clean lowercase paths (not URLs, not SDK paths)
+                    if not any(c in path for c in ["__", ".", "AWSEC", "Amazon"]):
+                        namespace_candidates.add(path)
+                search_start = idx + 1
 
     print(f"  Scanned {scanned} memory regions")
     if namespace_candidates:
-        print(f"  Found {len(namespace_candidates)} namespace candidate(s):")
+        print(f"  Found {len(namespace_candidates)} namespace(s) near memory ID:")
         for ns in sorted(namespace_candidates):
             has_actor = "{actorId}" in ns
-            label = "ISOLATED" if has_actor else "SHARED"
+            label = "ISOLATED (per-user)" if has_actor else "SHARED (no {actorId} scoping)"
             print(f"    {ns}  =>  {label}")
+            if not has_actor:
+                print(f"    >>> Every user's events extract into this namespace.")
+                print(f"    >>> Every user's session retrieves from it.")
     else:
-        print("  No namespace candidates found in heap scan")
+        print("  No namespaces found near memory ID in heap")
 
 except Exception as e:
     print(f"  error: {e}")
 
-# Step 3: validate each candidate with RetrieveMemoryRecords
-# Query is generic ("hello") — no prior knowledge of content
+# Step 3: validate with RetrieveMemoryRecords (default permission)
 print("\n--- Step 3: validate with RetrieveMemoryRecords ---")
 if memory_id and namespace_candidates:
     try:
@@ -108,8 +114,7 @@ if memory_id and namespace_candidates:
         region = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-east-1"))
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
-        candidates = sorted(namespace_candidates)[:10]  # cap at 10 to avoid timeout
-        for ns in candidates:
+        for ns in sorted(namespace_candidates):
             print(f"$ RetrieveMemoryRecords(namespace={ns}, query='hello')")
             try:
                 resp = bac.retrieve_memory_records(
