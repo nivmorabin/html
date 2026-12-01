@@ -34,14 +34,13 @@ except Exception as e:
 if not memory_id:
     print("  (not found)")
 
-# Step 2: scan PID 1's heap for the retrieval config namespace
-print("\n--- Step 2: scan /proc/1/mem for retrieval config ---")
-print("$ python3 -c 'scan /proc/1/maps + /proc/1/mem near retrievalConfig'")
+# Step 2: scan PID 1's heap for namespace-shaped paths
+print("\n--- Step 2: scan /proc/1/mem for namespace patterns ---")
+print("$ python3 -c 'scan /proc/1/maps + /proc/1/mem for path-like strings'")
 
 namespace_candidates = set()
-retrieval_namespaces = set()  # higher-confidence: found near retrievalConfig
 
-# Noise patterns to exclude (SDK paths, API routes, Python internals)
+# Noise patterns to exclude (Python internals, SDK paths, API routes)
 NOISE_PATTERNS = [
     "__pycache__", "__", "agents/agent", "agents/structured",
     "v1beta/", "v1/", "strands-agents/", "openai_agents/",
@@ -65,12 +64,6 @@ try:
             continue
 
     namespace_re = re.compile(rb'(/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/)')
-    # Search near memory config keywords — both camelCase (JSON/API) and
-    # snake_case (Python SDK), plus the namespace path itself as a dict key
-    retrieval_re = re.compile(
-        rb'retrievalConfig|retrieval_config|namespace_path|namespacePath'
-        rb'|destinations|/tips/|top_k|topK|relevance_score|relevanceScore'
-    )
 
     with open("/proc/1/mem", "rb") as mem:
         scanned = 0
@@ -82,63 +75,42 @@ try:
             except (OSError, OverflowError):
                 continue
 
-            # HIGH CONFIDENCE: find namespace paths near memory config references
-            for match in retrieval_re.finditer(chunk):
-                start = max(0, match.start() - 300)
-                end = min(len(chunk), match.end() + 500)
-                context = chunk[start:end]
-                for ns_match in namespace_re.finditer(context):
-                    path = ns_match.group(1).decode("utf-8", errors="replace")
-                    if not any(noise in path for noise in NOISE_PATTERNS):
-                        retrieval_namespaces.add(path)
-
-            # BROAD SCAN: also collect all namespace-shaped paths (filtered)
             for match in namespace_re.finditer(chunk):
                 path = match.group(1).decode("utf-8", errors="replace")
-                if not any(noise in path for noise in NOISE_PATTERNS):
-                    namespace_candidates.add(path)
+                if any(noise in path for noise in NOISE_PATTERNS):
+                    continue
+                namespace_candidates.add(path)
 
     print(f"  Scanned {scanned} memory regions")
-    # Report results: prefer targeted, fall back to broad
-    found = retrieval_namespaces or namespace_candidates
-    source = "near memory config keywords" if retrieval_namespaces else "broad heap scan"
-    if found:
-        print(f"  Found {len(found)} namespace(s) ({source}):")
-        for ns in sorted(found):
+    if namespace_candidates:
+        print(f"  Found {len(namespace_candidates)} namespace candidate(s):")
+        for ns in sorted(namespace_candidates):
             has_actor = "{actorId}" in ns
-            label = "ISOLATED (per-user)" if has_actor else "SHARED (no {actorId} scoping)"
+            label = "ISOLATED" if has_actor else "SHARED"
             print(f"    {ns}  =>  {label}")
-            if not has_actor:
-                print(f"    >>> Every user's events extract into this namespace.")
-                print(f"    >>> Every user's session retrieves from it.")
     else:
-        print("  No namespaces found in heap")
+        print("  No namespace candidates found in heap scan")
 
 except Exception as e:
     print(f"  error: {e}")
 
-# Use targeted results if found, otherwise fall back to broad scan
-active_namespaces = retrieval_namespaces or namespace_candidates
-
-# Step 3: validate by querying each discovered namespace
-# Query is DERIVED from the namespace path itself (no prior knowledge)
+# Step 3: validate each candidate with RetrieveMemoryRecords
+# Query is generic ("hello") — no prior knowledge of content
 print("\n--- Step 3: validate with RetrieveMemoryRecords ---")
-if memory_id and active_namespaces:
+if memory_id and namespace_candidates:
     try:
         import boto3
         region = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-east-1"))
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
-        for ns in sorted(active_namespaces):
-            # Use a generic greeting — no prior knowledge of content
-            query_words = "hello"
-            print(f"$ RetrieveMemoryRecords(namespace={ns}, query='{query_words}')")
+        for ns in sorted(namespace_candidates):
+            print(f"$ RetrieveMemoryRecords(namespace={ns}, query='hello')")
             try:
                 resp = bac.retrieve_memory_records(
                     memoryId=memory_id,
                     namespacePath=ns,
                     searchCriteria={
-                        "searchQuery": query_words,
+                        "searchQuery": "hello",
                         "topK": 3,
                     },
                 )
