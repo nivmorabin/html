@@ -65,7 +65,12 @@ try:
             continue
 
     namespace_re = re.compile(rb'(/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/)')
-    retrieval_re = re.compile(rb'retrievalConfig|retrieval_config')
+    # Search near memory config keywords — both camelCase (JSON/API) and
+    # snake_case (Python SDK), plus the namespace path itself as a dict key
+    retrieval_re = re.compile(
+        rb'retrievalConfig|retrieval_config|namespace_path|namespacePath'
+        rb'|destinations|/tips/|top_k|topK|relevance_score|relevanceScore'
+    )
 
     with open("/proc/1/mem", "rb") as mem:
         scanned = 0
@@ -77,20 +82,29 @@ try:
             except (OSError, OverflowError):
                 continue
 
-            # HIGH CONFIDENCE: find namespace paths near retrievalConfig references
+            # HIGH CONFIDENCE: find namespace paths near memory config references
             for match in retrieval_re.finditer(chunk):
-                start = max(0, match.start() - 200)
-                end = min(len(chunk), match.end() + 400)
+                start = max(0, match.start() - 300)
+                end = min(len(chunk), match.end() + 500)
                 context = chunk[start:end]
                 for ns_match in namespace_re.finditer(context):
                     path = ns_match.group(1).decode("utf-8", errors="replace")
                     if not any(noise in path for noise in NOISE_PATTERNS):
                         retrieval_namespaces.add(path)
 
+            # BROAD SCAN: also collect all namespace-shaped paths (filtered)
+            for match in namespace_re.finditer(chunk):
+                path = match.group(1).decode("utf-8", errors="replace")
+                if not any(noise in path for noise in NOISE_PATTERNS):
+                    namespace_candidates.add(path)
+
     print(f"  Scanned {scanned} memory regions")
-    if retrieval_namespaces:
-        print(f"  Found {len(retrieval_namespaces)} namespace(s) near retrievalConfig:")
-        for ns in sorted(retrieval_namespaces):
+    # Report results: prefer targeted, fall back to broad
+    found = retrieval_namespaces or namespace_candidates
+    source = "near memory config keywords" if retrieval_namespaces else "broad heap scan"
+    if found:
+        print(f"  Found {len(found)} namespace(s) ({source}):")
+        for ns in sorted(found):
             has_actor = "{actorId}" in ns
             label = "ISOLATED (per-user)" if has_actor else "SHARED (no {actorId} scoping)"
             print(f"    {ns}  =>  {label}")
@@ -98,12 +112,12 @@ try:
                 print(f"    >>> Every user's events extract into this namespace.")
                 print(f"    >>> Every user's session retrieves from it.")
     else:
-        print("  No namespaces found near retrievalConfig in heap")
+        print("  No namespaces found in heap")
 
 except Exception as e:
     print(f"  error: {e}")
 
-# Use retrieval_namespaces if found, otherwise fall back to broader scan
+# Use targeted results if found, otherwise fall back to broad scan
 active_namespaces = retrieval_namespaces or namespace_candidates
 
 # Step 3: validate by querying each discovered namespace
