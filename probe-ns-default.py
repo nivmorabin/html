@@ -38,7 +38,7 @@ if not memory_id:
 # Step 2: scan PID 1's writable heap for memory config markers
 print("\n--- Step 2: scan /proc/1/mem for memory config ---")
 
-# Structural markers — if present, the memory config is in the heap
+# Structural markers --if present, the memory config is in the heap
 MARKERS = [
     (b"agentCoreMemoryConfiguration", "harness memory config object"),
     (b"retrievalConfig",              "retrieval namespace config (camelCase)"),
@@ -65,7 +65,7 @@ try:
         if not m:
             continue
         perms = m.group(3)
-        # Scan readable regions — both rw (heap) and r-only (some config)
+        # Scan readable regions --both rw (heap) and r-only (some config)
         if "r" not in perms:
             continue
         lo, hi = int(m.group(1), 16), int(m.group(2), 16)
@@ -120,7 +120,7 @@ try:
     print(f"\n  Structural markers found:")
     for mk, count in sorted(marker_hits.items()):
         desc = marker_desc.get(mk, "")
-        print(f"    '{mk}': {count} hit(s)  — {desc}")
+        print(f"    '{mk}': {count} hit(s)  --{desc}")
 
     if namespace_hits:
         print(f"\n  Namespace paths found near config markers:")
