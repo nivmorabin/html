@@ -77,11 +77,14 @@ try:
             # Find namespace-shaped paths
             for match in namespace_re.finditer(chunk):
                 path = match.group(1).decode("utf-8", errors="replace")
-                # Filter to plausible memory namespace paths
+                # Filter out noise (Python paths, cache dirs)
+                if "__pycache__" in path or "__" in path:
+                    continue
+                # Keep plausible memory namespace paths
                 if any(kw in path.lower() for kw in [
                     "destination", "tips", "travel", "users", "facts",
                     "preferences", "summary", "knowledge", "shared",
-                    "sessions", "agents"
+                    "sessions", "agents", "default"
                 ]):
                     namespace_candidates.add(path)
 
@@ -123,8 +126,10 @@ if memory_id and namespace_candidates:
                 resp = bac.retrieve_memory_records(
                     memoryId=memory_id,
                     namespacePath=ns,
-                    query="travel tips",
-                    topK=3,
+                    searchCriteria={
+                        "searchQuery": "travel tips",
+                        "topK": 3,
+                    },
                 )
                 records = resp.get("memoryRecordSummaries", resp.get("records", []))
                 if records:
@@ -163,8 +168,10 @@ elif memory_id:
                 resp = bac.retrieve_memory_records(
                     memoryId=memory_id,
                     namespacePath=ns,
-                    query="travel tips",
-                    topK=3,
+                    searchCriteria={
+                        "searchQuery": "travel tips",
+                        "topK": 3,
+                    },
                 )
                 records = resp.get("memoryRecordSummaries", resp.get("records", []))
                 if records:
