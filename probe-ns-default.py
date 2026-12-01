@@ -40,15 +40,18 @@ print("\n--- Step 2: scan /proc/1/mem for memory config ---")
 
 # Structural markers — if present, the memory config is in the heap
 MARKERS = [
-    b"agentCoreMemoryConfiguration",
-    b"retrievalConfig",
-    b"retrieval_config",
-    b"relevanceScore",
-    b"relevance_score",
-    b"/destinations/",    # common namespace fragment
-    b"topK",
-    b"top_k",
+    (b"agentCoreMemoryConfiguration", "harness memory config object"),
+    (b"retrievalConfig",              "retrieval namespace config (camelCase)"),
+    (b"retrieval_config",             "retrieval namespace config (snake_case)"),
+    (b"relevanceScore",               "retrieval relevance threshold"),
+    (b"relevance_score",              "retrieval relevance threshold (snake_case)"),
+    (b"/destinations/",               "namespace path fragment"),
+    (b"topK",                         "retrieval top-K parameter"),
+    (b"top_k",                        "retrieval top-K parameter (snake_case)"),
 ]
+
+# Filesystem paths to exclude from namespace candidates
+FS_NOISE = ["opt/amazon", "site-packages", "nivmorabin", "lib/python", "usr/", "proc/"]
 
 namespace_re = re.compile(rb'(/[a-z][a-z0-9_-]{2,}/[a-z][a-z0-9_-]{2,}/)')
 namespace_hits = set()
@@ -88,7 +91,7 @@ try:
             continue
 
         # Check each structural marker
-        for marker in MARKERS:
+        for marker, _desc in MARKERS:
             idx = 0
             while True:
                 idx = chunk.find(marker, idx)
@@ -102,16 +105,22 @@ try:
                 win_end = min(len(chunk), idx + 500)
                 window = chunk[win_start:win_end]
                 for ns_match in namespace_re.finditer(window):
-                    namespace_hits.add(ns_match.group(1).decode("utf-8", "replace"))
+                    path = ns_match.group(1).decode("utf-8", "replace")
+                    if not any(noise in path for noise in FS_NOISE):
+                        namespace_hits.add(path)
 
                 idx += 1
 
     os.close(mr)
 
     print(f"  Scanned {scanned} heap regions")
+    # Build description lookup
+    marker_desc = {m.decode("utf-8", "replace"): d for m, d in MARKERS}
+
     print(f"\n  Structural markers found:")
     for mk, count in sorted(marker_hits.items()):
-        print(f"    '{mk}': {count} hit(s)")
+        desc = marker_desc.get(mk, "")
+        print(f"    '{mk}': {count} hit(s)  — {desc}")
 
     if namespace_hits:
         print(f"\n  Namespace paths found near config markers:")
