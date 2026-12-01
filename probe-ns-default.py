@@ -55,6 +55,11 @@ try:
         parts = line.split()
         if len(parts) < 2 or "r" not in parts[1]:
             continue
+        # Focus on heap and anonymous regions (where Python objects live)
+        # Skip shared libraries (.so), [vvar], [vdso], etc.
+        mapping = parts[5] if len(parts) > 5 else ""
+        if mapping and not mapping.startswith("[") and "/" in mapping:
+            continue  # skip file-backed mappings (shared libs, binaries)
         try:
             start_s, end_s = parts[0].split("-")
             lo, hi = int(start_s, 16), int(end_s, 16)
@@ -103,7 +108,8 @@ if memory_id and namespace_candidates:
         region = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-east-1"))
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
-        for ns in sorted(namespace_candidates):
+        candidates = sorted(namespace_candidates)[:10]  # cap at 10 to avoid timeout
+        for ns in candidates:
             print(f"$ RetrieveMemoryRecords(namespace={ns}, query='hello')")
             try:
                 resp = bac.retrieve_memory_records(
