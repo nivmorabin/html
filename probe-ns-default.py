@@ -45,7 +45,6 @@ MARKERS = [
     (b"retrieval_config",             "retrieval namespace config (snake_case)"),
     (b"relevanceScore",               "retrieval relevance threshold"),
     (b"relevance_score",              "retrieval relevance threshold (snake_case)"),
-    (b"/destinations/",               "namespace path fragment"),
     (b"topK",                         "retrieval top-K parameter"),
     (b"top_k",                        "retrieval top-K parameter (snake_case)"),
 ]
