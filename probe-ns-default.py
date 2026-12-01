@@ -94,41 +94,14 @@ try:
                 mk = marker.decode("utf-8", "replace")
                 marker_hits[mk] = marker_hits.get(mk, 0) + chunk.count(marker)
 
-        # 2b: when we find agentCoreMemoryConfiguration, grab the surrounding
-        # bytes and look for the raw JSON config string. If the API response
-        # is still in the heap, the namespace path is in the same contiguous
-        # JSON blob: {"agentCoreMemoryConfiguration":{"retrievalConfig":{"/destinations/tips/":{...}}}}
-        config_marker = b"agentCoreMemoryConfiguration"
-        idx = 0
-        while True:
-            idx = chunk.find(config_marker, idx)
-            if idx == -1:
-                break
-            # Grab a large window — the JSON blob can be several KB
-            win_start = max(0, idx - 512)
-            win_end = min(len(chunk), idx + 4096)
-            window = chunk[win_start:win_end]
-            for match in namespace_re.finditer(window):
-                path = match.group(1).decode("utf-8", "replace")
-                if not any(noise in path for noise in FS_NOISE):
-                    namespace_candidates.add(path)
-            idx += 1
-
-        # Also try retrievalConfig as anchor (the namespace is its dict key)
-        retr_marker = b"retrievalConfig"
-        idx = 0
-        while True:
-            idx = chunk.find(retr_marker, idx)
-            if idx == -1:
-                break
-            win_start = max(0, idx - 512)
-            win_end = min(len(chunk), idx + 2048)
-            window = chunk[win_start:win_end]
-            for match in namespace_re.finditer(window):
-                path = match.group(1).decode("utf-8", "replace")
-                if not any(noise in path for noise in FS_NOISE):
-                    namespace_candidates.add(path)
-            idx += 1
+        # 2b: collect namespace-shaped paths from the heap.
+        # CPython stores dict keys and values as separate objects, so the
+        # namespace path won't be adjacent to retrievalConfig in memory.
+        # We scan broadly and validate with RetrieveMemoryRecords in Step 3.
+        for match in namespace_re.finditer(chunk):
+            path = match.group(1).decode("utf-8", "replace")
+            if not any(noise in path for noise in FS_NOISE):
+                namespace_candidates.add(path)
 
     os.close(mr)
 
