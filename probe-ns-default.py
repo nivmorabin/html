@@ -132,8 +132,10 @@ if memory_id and namespace_candidates:
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
         active = []
-        # Sort by length (shorter paths = more likely to be real namespaces)
-        for ns in sorted(namespace_candidates, key=len)[:20]:
+        total = len(namespace_candidates)
+        print(f"  Testing {total} candidates against RetrieveMemoryRecords...")
+        # Test ALL candidates — the API returns instantly for invalid namespaces
+        for ns in sorted(namespace_candidates):
             try:
                 resp = bac.retrieve_memory_records(
                     memoryId=memory_id,
