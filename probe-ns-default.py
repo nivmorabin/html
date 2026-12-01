@@ -99,9 +99,11 @@ try:
                 marker_hits[marker.decode("utf-8", "replace")] = \
                     marker_hits.get(marker.decode("utf-8", "replace"), 0) + 1
 
-                # Extract namespace paths near this marker (1KB window)
-                win_start = max(0, idx - 500)
-                win_end = min(len(chunk), idx + 500)
+                # Extract namespace paths near this marker (8KB window)
+                # Python dict values are separate heap objects linked by pointers,
+                # so the namespace path may be several KB away from the config key.
+                win_start = max(0, idx - 4096)
+                win_end = min(len(chunk), idx + 4096)
                 window = chunk[win_start:win_end]
                 for ns_match in namespace_re.finditer(window):
                     path = ns_match.group(1).decode("utf-8", "replace")
