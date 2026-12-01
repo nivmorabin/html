@@ -94,11 +94,41 @@ try:
                 mk = marker.decode("utf-8", "replace")
                 marker_hits[mk] = marker_hits.get(mk, 0) + chunk.count(marker)
 
-        # 2b: collect namespace candidates (filtered)
-        for match in namespace_re.finditer(chunk):
-            path = match.group(1).decode("utf-8", "replace")
-            if not any(noise in path for noise in FS_NOISE):
-                namespace_candidates.add(path)
+        # 2b: when we find agentCoreMemoryConfiguration, grab the surrounding
+        # bytes and look for the raw JSON config string. If the API response
+        # is still in the heap, the namespace path is in the same contiguous
+        # JSON blob: {"agentCoreMemoryConfiguration":{"retrievalConfig":{"/destinations/tips/":{...}}}}
+        config_marker = b"agentCoreMemoryConfiguration"
+        idx = 0
+        while True:
+            idx = chunk.find(config_marker, idx)
+            if idx == -1:
+                break
+            # Grab a large window — the JSON blob can be several KB
+            win_start = max(0, idx - 512)
+            win_end = min(len(chunk), idx + 4096)
+            window = chunk[win_start:win_end]
+            for match in namespace_re.finditer(window):
+                path = match.group(1).decode("utf-8", "replace")
+                if not any(noise in path for noise in FS_NOISE):
+                    namespace_candidates.add(path)
+            idx += 1
+
+        # Also try retrievalConfig as anchor (the namespace is its dict key)
+        retr_marker = b"retrievalConfig"
+        idx = 0
+        while True:
+            idx = chunk.find(retr_marker, idx)
+            if idx == -1:
+                break
+            win_start = max(0, idx - 512)
+            win_end = min(len(chunk), idx + 2048)
+            window = chunk[win_start:win_end]
+            for match in namespace_re.finditer(window):
+                path = match.group(1).decode("utf-8", "replace")
+                if not any(noise in path for noise in FS_NOISE):
+                    namespace_candidates.add(path)
+            idx += 1
 
     os.close(mr)
 
@@ -129,7 +159,8 @@ if memory_id and namespace_candidates:
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
         active = []
-        for ns in sorted(namespace_candidates)[:20]:
+        # Sort by length (shorter paths = more likely to be real namespaces)
+        for ns in sorted(namespace_candidates, key=len)[:20]:
             try:
                 resp = bac.retrieve_memory_records(
                     memoryId=memory_id,
