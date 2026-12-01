@@ -116,8 +116,8 @@ if memory_id and active_namespaces:
         bac = boto3.client("bedrock-agentcore", region_name=region)
 
         for ns in sorted(active_namespaces):
-            # Derive query from the namespace path words
-            query_words = ns.strip("/").replace("/", " ").replace("-", " ").replace("_", " ")
+            # Use a generic greeting — no prior knowledge of content
+            query_words = "hello"
             print(f"$ RetrieveMemoryRecords(namespace={ns}, query='{query_words}')")
             try:
                 resp = bac.retrieve_memory_records(
