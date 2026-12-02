@@ -152,7 +152,7 @@ if memory_id and namespace_candidates:
             print(f"  Validated {len(active)} active namespace(s):")
             for ns, records in active:
                 has_actor = "{actorId}" in ns
-                label = "ISOLATED (per-user)" if has_actor else "SHARED (no {actorId} scoping)"
+                label = "ISOLATED (per-user)" if has_actor else "no actor ID in the path"
                 print(f"\n    {ns}  =>  {label}")
                 if not has_actor:
                     print(f"    >>> Every user's events extract into this namespace.")
