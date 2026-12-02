@@ -154,9 +154,6 @@ if memory_id and namespace_candidates:
                 has_actor = "{actorId}" in ns
                 label = "ISOLATED (per-user)" if has_actor else "no actor ID in the path"
                 print(f"\n    {ns}  =>  {label}")
-                if not has_actor:
-                    print(f"    >>> Every user's events extract into this namespace.")
-                    print(f"    >>> Every user's session retrieves from it.")
                 print(f"    {len(records)} record(s):")
                 for r in records[:2]:
                     content = r.get("content", {})
