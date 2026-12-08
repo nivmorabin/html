@@ -1,5 +1,7 @@
 """Trace TravelBot's actorId: where loopy gets actor_id, and what it falls back to.
 
+Steps 4 to 6 follow the value from the environment and the request into from_arn().
+
 Every conclusion below is computed from what the script finds on disk and in /proc/1/environ.
 Nothing in the summary is hardcoded.
 """
@@ -56,9 +58,14 @@ def show(title, pattern, context=0):
 defaults = show("Step 1: the default actor ID", r"DEFAULT_ACTOR_ID\s*=")
 fallback = show("Step 2: where the default is applied", r"actor_id or DEFAULT_ACTOR_ID", context=3)
 env_refs = show("Step 3: the environment override", r"MEMORY_ACTOR_ID", context=2)
-request = show("Step 4: the request's actorId (InvokeHarness)", r"""["']actorId["']""", context=2)
+callers = show("Step 4: who calls from_arn, and with which actor_id", r"from_arn\(", context=2)
+config = show("Step 5: every memory_actor_id (the config field server.py fills)", r"\bmemory_actor_id\b", context=1)
+request = show("Step 6: an actor ID read from the request, in either spelling", r"""["'](actorId|actor_id)["']""", context=2)
+anyref = search(r"\bactor_id\b")
+print(f"\n(for reference: 'actor_id' appears on {len(anyref)} line(s) in loopy, in "
+      f"{len({h[0] for h in anyref})} file(s): {', '.join(sorted({h[0] for h in anyref})) or 'none'})")
 
-print("\n--- Step 5: is AWS_MEMORY_ACTOR_ID set for PID 1? ---")
+print("\n--- Step 7: is AWS_MEMORY_ACTOR_ID set for PID 1? ---")
 env_value, env_read = None, False
 try:
     for entry in open("/proc/1/environ", "rb").read().split(b"\x00"):
@@ -77,7 +84,9 @@ print(f"  default actor ID in loopy:      {default_value!r}" if default_value is
 print(f"  fallback 'actor_id or DEFAULT': {len(fallback)} place(s)")
 print(f"  AWS_MEMORY_ACTOR_ID for PID 1:  {env_value!r}" if env_value is not None else
       f"  AWS_MEMORY_ACTOR_ID for PID 1:  {'(not set)' if env_read else '(could not read /proc/1/environ)'}")
-print(f"  request 'actorId' referenced:   {len(request)} place(s)")
+print(f"  from_arn call sites:            {len(callers) - len([h for h in callers if 'def from_arn' in h[2]])}")
+print(f"  memory_actor_id references:     {len(config)}")
+print(f"  actor ID read from the request: {len(request)} place(s) ('actorId' or 'actor_id' as a key)")
 if default_value is not None and fallback and env_read and env_value is None:
     print(f"  => with no actorId on the call and none on the harness, actor_id falls back to {default_value!r}")
 
